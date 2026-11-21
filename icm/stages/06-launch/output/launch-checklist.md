@@ -19,7 +19,7 @@ Tick with a date when confirmed. Tracker IDs in brackets.
 - [ ] Sat-Sun: own testers play a few real runs (`~/Desktop/NeonDash-TESTER-PLAY-MESSAGE.txt`, human sends)
 - [ ] Sun Nov 22: "refresh the production answers" (`report.py --days 14` + opt-in count) [ND-032]
 - [ ] Mon Nov 23: apply for production; human clicks Apply [ND-032]
-- [ ] Ask Testers Community what happens after day 16 / on a Google rejection (`~/Desktop/NeonDash-TC-EMAIL.txt`)
+- [x] Ask Testers Community what happens after day 16 / on a Google rejection (sent Nov 21; replied Nov 21: testing started ~Nov 8, can apply Nov 22; on rejection = full refund OR free repeat run; testers only open the app, won't play; did NOT say whether testers stay opted in after day 16)
 
 ## Phase 3b: protect the fallback (Nov 23 until approved)
 
