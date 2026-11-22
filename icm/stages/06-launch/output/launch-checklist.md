@@ -29,7 +29,7 @@ Tick with a date when confirmed. Tracker IDs in brackets.
 ## Phase 3c: release (target Dec 1-7)
 
 - [x] Production access approved (Google email 2026-11-22, confirmed in watched inbox)
-- [ ] (handoff CLAUDE-DESKTOP-NEONDASH-PRODUCTION-RELEASE.txt written 2026-11-22) Production release: v12 AAB (promote from Alpha), all countries, release notes; Claude Desktop handoff, human sends for review
+- [x] (handoff CLAUDE-DESKTOP-NEONDASH-PRODUCTION-RELEASE.txt written 2026-11-22) SENT FOR REVIEW 2026-11-22 (human confirmed). Production release: v12 AAB (promote from Alpha), all countries, release notes; Claude Desktop handoff, human sends for review
 - [ ] Production release review passed, app public on Play
 - [ ] Post-launch: real ad served, AdMob finds app-ads.txt, one real purchase works, gameplay report shows production build
 - [ ] Start ND-038 / ND-040 (difficulty + engagement) once ~200 real runs exist
