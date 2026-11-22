@@ -30,8 +30,11 @@ Tick with a date when confirmed. Tracker IDs in brackets.
 
 - [x] Production access approved (Google email 2026-11-22, confirmed in watched inbox)
 - [x] (handoff CLAUDE-DESKTOP-NEONDASH-PRODUCTION-RELEASE.txt written 2026-11-22) SENT FOR REVIEW 2026-11-22 (human confirmed). Production release: v12 AAB (promote from Alpha), all countries, release notes; Claude Desktop handoff, human sends for review
-- [ ] Production release review passed, app public on Play
+- [x] Production release review passed, app public on Play ("Your update is live" 2026-11-22 16:13 UTC; public listing returns 200, dev website https://ebarber79.github.io/license.md/)
 - [ ] Post-launch: real ad served, AdMob finds app-ads.txt, one real purchase works, gameplay report shows production build
+  - [x] app-ads.txt served at https://ebarber79.github.io/app-ads.txt with the correct pub line (root of the declared dev website) — AdMob console verification can take up to 24h (human: AdMob > Apps > app-ads.txt tab)
+  - [x] report shows 12 (1.11) traffic (same versionCode as Alpha, so builds.json needs no new key)
+  - [ ] human: install from the PUBLIC listing on a non-tester account/phone, watch one real ad (do not tap it), buy one gem pack
 - [ ] Start ND-038 / ND-040 (difficulty + engagement) once ~200 real runs exist
 
 ## Checkpoint
