@@ -101,13 +101,16 @@
   //  - an unavailable ad says "try again later"; an ad blocker shows a notice.
   const adWaitEl = document.getElementById("ad-wait");
   let skipNextBreak = false;
+  let adInFlight = false; // Step C: instant retry never fires while an ad is up
   function adBegin() {
+    adInFlight = true;
     if (adWaitEl) adWaitEl.classList.remove("hidden");
     const early = !ads.signalsAdStart;
     if (early) music.hold(true);
     return { onStart() { if (!early) music.hold(true); } };
   }
   function adEnd() {
+    adInFlight = false;
     music.hold(false);
     if (adWaitEl) adWaitEl.classList.add("hidden");
   }
@@ -269,7 +272,8 @@
 
   // ---- Deterministic RNG (seedable for tests; Math.random in production) ----
   let rng = null;
-  function rnd() { return rng ? rng() : Math.random(); }
+  let runRng = null; // Step C: Daily Dash runs use a date-seeded stream for gems/power-ups
+  function rnd() { return runRng ? runRng() : rng ? rng() : Math.random(); }
 
   // ---- Telemetry + platform helpers ----
   function track(event, props) {
@@ -470,7 +474,7 @@
   let state = STATE.MENU;
 
   let player, obstacles, gems, particles, stars, hills, powerups;
-  let speed, distance, score, coinCount, spawnTimer, gemTimer, powerTimer;
+  let speed, distance, score, coinCount, gemTimer, powerTimer;
   let shieldTime = 0;  // seconds of shield remaining
   let magnetTime = 0;  // seconds of gem-magnet remaining
   let slowTime = 0;    // seconds of slow-motion remaining
@@ -498,6 +502,18 @@
   let hitstop = 0;     // Step B: freeze frame on death (seconds)
   let flash = 0;       // Step B: white flash on death / near-miss tint
   let paused = false;
+  // ---- Step C: beat sync, Daily Dash, instant retry ----
+  let runMode = "endless";   // "endless" | "daily"
+  let daily = null;          // { date, seed, course, index, passed: [tier...], counted }
+  let nextWantX = 0;         // screen x where the next chunk would start at the usual pacing
+  let nextMinX = 0;          // ...and the closest it may ever start (MIN_GAP after the last chunk)
+  let beatClock = null;      // NP.createBeatClock: mirrors the music, locked to it while it plays
+  let lastPlacement = null;  // { arrival, earliest, x } of the newest chunk (tests)
+  let overAt = 0;            // performance.now() at the last game over
+  let lastRetryMs = null;    // crash -> running again, for the last instant retry
+  let lastRetryInputMs = null; // press -> running again (includes an ad break wait if one ran)
+  let patternsCleared = 0;   // chunks fully passed this run
+  let testGhost = false;     // ?test=1 hook only: no collisions (beat-alignment e2e)
   let rafId = 0; // handle of the in-flight animation frame (single loop chain)
 
   // Progression state
@@ -633,7 +649,11 @@
     reviveUsed = false;
     doubleClaimed = false;
     powerupsUsedRun = 0;
-    spawnTimer = 0.8;
+    nextWantX = W + SPAWN_PAD + 0.8 * START_SPEED;
+    nextMinX = nextWantX;
+    beatClock = NP.createBeatClock(runTempo(START_SPEED));
+    lastPlacement = null;
+    patternsCleared = 0;
     lastChunkId = null;
     breatherIn = NP.nextBreatherIn(rnd);
     gemTimer = 1.4;
@@ -664,11 +684,20 @@
     }
   }
 
+  const RETRY_KEYS = new Set(["Space", "ArrowUp", "KeyW", "Enter", "NumpadEnter", "KeyR"]);
   function onPress(e) {
     // Don't hijack taps/keys on any UI button (PLAY, mute, pause, shop chips,
     // ...) — let their native click / Space-Enter activation through.
     if (e.target.closest("button")) return;
     audio.ensure(); // unlock WebAudio on first user gesture
+    if (state === STATE.OVER) { // Step C: instant retry
+      if (e.type === "keydown" && !RETRY_KEYS.has(e.code)) return;
+      if (e.type !== "keydown" && !(e.target && e.target.closest && e.target.closest("#gameover-screen"))) return;
+      if (e.type === "keydown" && e.repeat) return;
+      e.preventDefault();
+      if (retryReady()) replay(e.type === "keydown" ? "key" : "tap");
+      return;
+    }
     if (e.type === "keydown") {
       if (e.code !== "Space" && e.code !== "ArrowUp" && e.key !== "w") return;
       e.preventDefault();
@@ -680,28 +709,18 @@
   window.addEventListener("pointerdown", onPress, { passive: false });
   window.addEventListener("keydown", onPress, { passive: false });
 
-  startBtn.addEventListener("click", () => startGame());
+  startBtn.addEventListener("click", () => startGame("endless"));
   if (howtoBtn) howtoBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     forceTutorial = true;
-    startGame();
+    startGame("endless");
   });
   if (tutorialSkipBtn) tutorialSkipBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     tutorialEnd(true);
   });
   // Portal interstitial at a natural break — every 3rd replay, not every run.
-  restartBtn.addEventListener("click", () => {
-    // ND-023: no interstitial right after a boost ad, or any rewarded ad.
-    const skipBreak = boostAdWatched || skipNextBreak;
-    boostAdWatched = false;
-    skipNextBreak = false;
-    if (runCount > 0 && runCount % 3 === 0 && !skipBreak) {
-      adBreak().then(() => startGame());
-    } else {
-      startGame();
-    }
-  });
+  restartBtn.addEventListener("click", () => replay("button"));
   doubleGemsBtn.addEventListener("click", (e) => { e.stopPropagation(); claimDoubleGems(); });
   pauseBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePause(); });
   resumeBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePause(); });
@@ -738,15 +757,28 @@
     }
   });
 
-  function startGame() {
+  function startGame(mode) {
     cancelAnimationFrame(rafId); // avoid a leftover OVER/idle frame double-driving the loop
     bankRun(); // bank the previous run's gems before starting a fresh one
+    if (mode) runMode = mode;
+    // Step C: a Daily Dash run plays the course of today's UTC date. Gems and
+    // power-ups use their own date-seeded stream; Boosts stay armed for the
+    // next endless run (no paid head start on the shared course).
+    if (runMode === "daily") {
+      const date = NeonEngine.utcDate(dailyNow());
+      const seed = NeonEngine.dailySeed(date);
+      daily = { date, seed, course: NP.dailyCourse(seed), index: 0, passed: [], counted: false, newBest: false };
+      runRng = NeonEngine.mulberry32((seed ^ 0x5bd1e995) >>> 0);
+    } else {
+      daily = null;
+      runRng = null;
+    }
     buildBackground();
     resize();
     reset();
-    useBoost(); // ND-023: armed power-up starts active
+    if (!daily) useBoost(); // ND-023: armed power-up starts active
     hideExit();
-    tutorialRun = tutorialWanted(); // no revive offer on the guided first run
+    tutorialRun = !daily && tutorialWanted(); // no revive offer on the guided first run
     if (tutorialRun) tutorialStart(); else tutorialAbort();
     scoreEl.textContent = "0";
     coinsEl.textContent = "0";
@@ -757,18 +789,21 @@
     stoppedAt = 0;
     runCount++;
     runPending = true;
-    track("game_start", { skin: selectedSkin });
+    track("game_start", { skin: selectedSkin, mode: runMode });
+    if (daily) track("daily_start", { date: daily.date });
     ads.gameplayStart();
     state = STATE.PLAYING;
+    music.setIntensity(START_SPEED, false); // the first bar uses this run's tempo
     music.setMode("run");
     startScreen.classList.add("hidden");
     closeTab();
     gameoverScreen.classList.add("hidden");
+    gameoverScreen.classList.remove("daily-over");
     placeToast();
     pauseScreen.classList.add("hidden");
     hud.classList.remove("hidden");
     pauseBtn.classList.remove("hidden");
-    bestEl.textContent = best;
+    bestEl.textContent = daily ? loadDaily(daily.date).best : best;
     updateMuteUI();
     lastTime = performance.now();
     rafId = requestAnimationFrame(loop);
@@ -939,10 +974,21 @@
 
   function gameOver() {
     state = STATE.OVER;
+    overAt = performance.now();
     music.setMode("menu"); // drums drop out, back to the menu loop
     vibrate([40, 30, 80]);
-    const newRecord = score > best;
-    if (newRecord) { best = score; saveBest(best); }
+    // Step C: a Daily Dash has its own best (per UTC date); the endless best is untouched.
+    let newRecord = false, dailyRec = null;
+    if (daily) {
+      dailyRec = loadDaily(daily.date);
+      if (!daily.counted) { dailyRec.tries += 1; daily.counted = true; } // a Revive continues the same try
+      if (score > dailyRec.best) { dailyRec.best = score; daily.newBest = true; }
+      saveDaily(dailyRec);
+      newRecord = daily.newBest;
+    } else {
+      newRecord = score > best;
+      if (newRecord) { best = score; saveBest(best); }
+    }
     // Performance path: a single run scoring high enough earns the Retro shoes.
     if (!ownedShoes.has("retro") && score >= RETRO_SCORE_UNLOCK) {
       if (unlockShoe("retro", "performance")) {
@@ -961,12 +1007,15 @@
       cause: lastCrashCause,
       new_record: newRecord,
       near_misses: nearMissRun,
+      mode: runMode,
+      patterns: patternsCleared,
     });
+    if (daily) track("daily_over", { date: daily.date, score: score, tries: dailyRec.tries, patterns: patternsCleared });
     ads.gameplayStop();
     noteFinishedRun();
     finalScoreEl.textContent = score;
     finalCoinsEl.textContent = coinCount;
-    finalBestEl.textContent = best;
+    finalBestEl.textContent = daily ? dailyRec.best : best;
     newRecordEl.classList.toggle("hidden", !newRecord);
     reviveOffered = reviveAllowed(); // decided once per game over
     if (reviveOffered) lastReviveOfferAt = performance.now();
@@ -975,7 +1024,149 @@
     hud.classList.add("hidden");
     pauseBtn.classList.add("hidden");
     gameoverScreen.classList.remove("hidden");
+    renderDailyResult(dailyRec);
     placeToast();
+  }
+
+  // ---- Step C: Daily Dash (same course for everyone on a UTC date) ----
+  // Best and tries per date live under one save key (NeonStore: localStorage,
+  // or the SDK data module on CrazyGames). No accounts, no server.
+  const DAILY_KEY = "neondash.daily";
+  let dailyClockOverride = null; // tests: pretend it's another date
+  function dailyNow() { return dailyClockOverride ? new Date(dailyClockOverride) : new Date(); }
+  function loadDaily(date) {
+    try {
+      const d = JSON.parse(safeGet(DAILY_KEY) || "null");
+      if (d && d.date === date) return { date, best: d.best | 0, tries: d.tries | 0 };
+    } catch (e) { /* corrupt save: start the day fresh */ }
+    return { date, best: 0, tries: 0 };
+  }
+  function saveDaily(rec) { safeSet(DAILY_KEY, JSON.stringify({ date: rec.date, best: rec.best, tries: rec.tries })); }
+
+  const dailyBtn = document.getElementById("daily-btn");
+  const dailyMetaEl = document.getElementById("daily-meta");
+  const dailyResultEl = document.getElementById("daily-result");
+  const dailyCard = document.getElementById("daily-card");
+  const dailyShareBtn = document.getElementById("daily-share-btn"); // web build only (removed from portal builds)
+  const goTitleEl = gameoverScreen.querySelector(".gameover-title");
+  const finalBestLabel = document.getElementById("final-best-label");
+  if (dailyBtn) dailyBtn.addEventListener("click", (e) => { e.stopPropagation(); startGame("daily"); });
+  if (dailyShareBtn) dailyShareBtn.addEventListener("click", (e) => { e.stopPropagation(); shareDaily(); });
+
+  function renderDailyMenu() {
+    if (!dailyMetaEl) return;
+    const rec = loadDaily(NeonEngine.utcDate(dailyNow()));
+    dailyMetaEl.textContent = rec.tries ? "best " + rec.best : "new course";
+  }
+
+  const TIER_COLORS = ["#00f5ff", "#00ffb4", "#ffd84d", "#ff5ec7"];
+  const TIER_EMOJI = ["🟦", "🟩", "🟨", "🟪"];
+  const CARD_TILES = 24;
+  function renderDailyResult(rec) {
+    const on = !!daily && !!rec;
+    gameoverScreen.classList.toggle("daily-over", on);
+    if (dailyResultEl) dailyResultEl.classList.toggle("hidden", !on);
+    if (goTitleEl) goTitleEl.textContent = on ? "DAILY DASH" : "GAME OVER";
+    if (finalBestLabel) finalBestLabel.textContent = on ? "Today's best" : "Best";
+    restartBtn.textContent = on ? "RETRY DAILY" : "PLAY AGAIN";
+    if (!on) return;
+    if (dailyShareBtn) dailyShareBtn.classList.toggle("hidden", !shareUrl());
+    drawDailyCard(rec);
+  }
+  function shareUrl() { return NATIVE ? PLAY_URL : WEB_URL; } // "" in portal builds
+
+  // The result card is drawn on a canvas (no images, no links).
+  function drawDailyCard(rec) {
+    if (!dailyCard || !dailyCard.getContext) return;
+    const CW = 300, CH = 132, r = Math.min(window.devicePixelRatio || 1, 2);
+    dailyCard.width = CW * r; dailyCard.height = CH * r;
+    const c = dailyCard.getContext("2d");
+    if (!c) return;
+    c.setTransform(r, 0, 0, r, 0, 0);
+    c.clearRect(0, 0, CW, CH);
+    const g = c.createLinearGradient(0, 0, CW, CH);
+    g.addColorStop(0, "#1a1a3e"); g.addColorStop(1, "#3d1f5e");
+    roundRect(c, 1, 1, CW - 2, CH - 2, 14);
+    c.fillStyle = g; c.fill();
+    c.lineWidth = 2; c.strokeStyle = "rgba(0,245,255,0.75)"; c.stroke();
+    c.textBaseline = "alphabetic";
+    c.fillStyle = "#00f5ff"; c.font = "800 13px system-ui, sans-serif"; c.textAlign = "left";
+    c.fillText("DAILY DASH", 14, 22);
+    c.fillStyle = "rgba(230,246,255,0.7)"; c.font = "600 12px system-ui, sans-serif"; c.textAlign = "right";
+    c.fillText(daily.date + " UTC", CW - 14, 22);
+    c.fillStyle = "#ffffff"; c.font = "900 38px system-ui, sans-serif"; c.textAlign = "left";
+    c.fillText(String(score), 14, 66);
+    c.fillStyle = "rgba(230,246,255,0.65)"; c.font = "600 11px system-ui, sans-serif";
+    c.fillText(daily.newBest ? "" : "SCORE", 16, 82);
+    if (daily.newBest) { c.fillStyle = "#ffd84d"; c.font = "800 11px system-ui, sans-serif"; c.fillText("★ NEW BEST", 16, 82); }
+    c.textAlign = "right"; c.font = "600 12px system-ui, sans-serif"; c.fillStyle = "#e6f6ff";
+    c.fillText("Today's best " + rec.best, CW - 14, 46);
+    c.fillText("Try " + rec.tries + " · ◆ " + coinCount, CW - 14, 64);
+    c.fillText(patternsCleared + (patternsCleared === 1 ? " pattern" : " patterns"), CW - 14, 82);
+    // Pattern strip: one tile per cleared pattern (colour = difficulty tier), then the crash.
+    const tiles = daily.passed.slice(0, CARD_TILES - 1);
+    const size = 9, gap = 2.5;
+    let x = 14; const y = CH - 30;
+    for (const t of tiles) { c.fillStyle = TIER_COLORS[t] || TIER_COLORS[0]; c.fillRect(x, y, size, size); x += size + gap; }
+    c.fillStyle = "#ff4d6d"; c.fillRect(x, y, size, size);
+    c.strokeStyle = "#1a1a3e"; c.lineWidth = 1.5; c.beginPath();
+    c.moveTo(x + 2, y + 2); c.lineTo(x + size - 2, y + size - 2); c.moveTo(x + size - 2, y + 2); c.lineTo(x + 2, y + size - 2); c.stroke();
+    if (daily.passed.length > tiles.length) {
+      c.fillStyle = "rgba(230,246,255,0.7)"; c.font = "600 10px system-ui, sans-serif"; c.textAlign = "left";
+      c.fillText("+" + (daily.passed.length - tiles.length), x + size + 4, y + size);
+    }
+    c.fillStyle = "rgba(230,246,255,0.5)"; c.font = "500 10px system-ui, sans-serif"; c.textAlign = "left";
+    c.fillText("Same course for everyone today", 14, CH - 8);
+  }
+  function dailyShareText() {
+    if (!daily) return "";
+    const rec = loadDaily(daily.date);
+    const tiles = daily.passed.slice(0, CARD_TILES - 1).map((t) => TIER_EMOJI[t] || TIER_EMOJI[0]).join("") +
+      (daily.passed.length > CARD_TILES - 1 ? "+" + (daily.passed.length - CARD_TILES + 1) : "") + "💥";
+    return "Neon Dash Daily " + daily.date + ": " + score + (daily.newBest ? " (my new best)" : "") +
+      " · best " + rec.best + " in " + rec.tries + (rec.tries === 1 ? " try" : " tries") + "\n" + tiles;
+  }
+  // Web/app only: the portal builds have no share button and blank URLs.
+  function shareDaily() {
+    const url = shareUrl();
+    if (!url || !daily) return Promise.resolve(false);
+    const text = dailyShareText();
+    track("daily_share", { date: daily.date });
+    const Share = nativePlugin("Share");
+    if (Share && Share.share) return Promise.resolve(Share.share({ title: "Neon Dash Daily", text, url })).then(() => true, () => false);
+    if (navigator.share) return navigator.share({ title: "Neon Dash Daily", text, url }).then(() => true, () => false);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text + "\n" + url).then(() => { showToast("Result copied"); return true; }, () => false);
+    }
+    return Promise.resolve(false);
+  }
+
+  // ---- Step C: instant retry ----
+  // From the game-over screen one tap on empty space (or Space / Up / W /
+  // Enter / R) starts the same mode again: no menu round-trip. A short guard
+  // stops the jump you were mashing at the crash from skipping the screen;
+  // never while an ad is showing or a tab/dialog is open. The scheduled
+  // every-3rd-replay break and the revive cap are unchanged (replay() below).
+  const RETRY_GUARD_MS = 350;
+  function retryReady() {
+    return state === STATE.OVER && !adInFlight && !boostBusy && !exitOpen() && !tabOpen() &&
+      performance.now() - overAt >= RETRY_GUARD_MS;
+  }
+  function replay(via) {
+    if (adInFlight || state !== STATE.OVER) return; // one replay at a time (no second break/start mid-ad)
+    const skipBreak = boostAdWatched || skipNextBreak; // ND-023: no break right after a rewarded ad
+    boostAdWatched = false;
+    skipNextBreak = false;
+    const t0 = overAt, pressed = performance.now();
+    const go = () => {
+      startGame();
+      const now = performance.now();
+      lastRetryMs = Math.round(now - t0);          // crash -> running
+      lastRetryInputMs = Math.round(now - pressed); // press -> running
+      track("retry", { via, ms: lastRetryMs, mode: runMode });
+    };
+    if (runCount > 0 && runCount % 3 === 0 && !skipBreak) adBreak().then(go);
+    else go();
   }
 
   // Rewarded surfaces. Revive: at most once per run, and offered at most once
@@ -1047,7 +1238,7 @@
     obstacles.length = 0;
     particles.length = 0;
     shieldTime = Math.max(shieldTime, 2.5);
-    spawnTimer = Math.max(spawnTimer, 1.2);
+    nextWantX = nextMinX = W + SPAWN_PAD + 1.2 * speed; // the old chunks were cleared
     if (player) {
       player.y = groundY - player.size;
       player.vy = 0;
@@ -1092,7 +1283,7 @@
     tutorialHold = false;
     tutorialTimer = 0;
     tutorialSpike = null;
-    spawnTimer = Infinity;
+    nextWantX = Infinity; // no chunks while guided
     gemTimer = Infinity;
     powerTimer = Infinity;
     tutorialSay("Tap anywhere to jump");
@@ -1113,7 +1304,7 @@
     const step = tutorial;
     tutorialAbort();
     safeSet(TUTORIAL_KEY, "1");
-    spawnTimer = 1.0;
+    nextWantX = nextMinX = W + SPAWN_PAD + 1.0 * speed;
     gemTimer = 1.4;
     powerTimer = 7 + rnd() * 4;
     track(skipped ? "tutorial_skip" : "tutorial_done", { step });
@@ -1170,22 +1361,50 @@
   // difficulty tier, with a hazard-free breather every 20-30 s from tier 1.
   let lastChunkId = null;
   let breatherIn = 25;
-  function spawnChunk() {
-    const tier = NP.tierForScore(score);
-    let chunk;
-    if (tier >= 1 && breatherIn <= 0) {
-      chunk = NP.BREATHER;
-      breatherIn = NP.nextBreatherIn(rnd);
+  // Step C: the chunk's first item reaches the player on a beat of the music
+  // (NP.beatPlace), never closer than MIN_GAP after the previous chunk. In a
+  // Daily Dash the chunk and its gap come from the date-seeded course.
+  const SPAWN_PAD = 40; // chunks appear this far past the right edge
+  function runTempo(v) {
+    return window.NeonMusic ? window.NeonMusic.tempoFor({ mode: "run", speed: v }) : 110;
+  }
+  function spawnChunk(worldSpeed, dt) {
+    let chunk, tier, entry = null;
+    if (daily) {
+      entry = daily.course.at(daily.index++);
+      chunk = daily.course.chunk(entry.index);
+      tier = entry.tier;
     } else {
-      chunk = NP.pickChunk(tier, rnd, lastChunkId);
-      lastChunkId = chunk.id;
+      tier = NP.tierForScore(score);
+      if (tier >= 1 && breatherIn <= 0) {
+        chunk = NP.BREATHER;
+        breatherIn = NP.nextBreatherIn(rnd);
+      } else {
+        chunk = NP.pickChunk(tier, rnd, lastChunkId);
+        lastChunkId = chunk.id;
+      }
     }
-    const built = NP.buildChunk(chunk, speed, W + 40, groundY);
-    for (const o of built.obstacles) obstacles.push(o);
+    const slowF = slowTime > 0 ? SLOWMO_FACTOR : 1;
+    const acc = tutorial || speed >= MAX_SPEED ? 0 : SPEED_RAMP * slowF;
+    const ws = worldSpeed || speed * slowF;
+    const pcx = player.x + player.size / 2;
+    const minX = Math.max(W + SPAWN_PAD, nextMinX);
+    const horizon = NP.arrivalTime(minX - pcx, ws, acc, MAX_SPEED * slowF) + 2;
+    const beats = beatClock.ahead(horizon, (t) => runTempo(tutorial ? speed : Math.min(MAX_SPEED, speed + SPEED_RAMP * t)));
+    const place = NP.beatPlace({ minX, playerX: pcx, v: ws, acc, vmax: MAX_SPEED * slowF, beats, nextBeatIn: beatClock.nextIn(), beatLen: beatClock.len() });
+    lastPlacement = place;
+    // Obstacles move later in this same update(), so start one frame further out.
+    const built = NP.buildChunk(chunk, speed, place.x + ws * (dt || 0), groundY);
+    for (const o of built.obstacles) { o.tier = tier; obstacles.push(o); }
+    if (built.obstacles.length) built.obstacles[0].chunkStart = true;
+    if (built.obstacles.length) built.obstacles[built.obstacles.length - 1].chunkEnd = true;
     for (const g of built.gems) gems.push({ x: g.x, y: g.y, r: 11, got: false, bob: rnd() * Math.PI * 2 });
     if (chunk.breather) gemTimer = Math.max(gemTimer, built.length + 0.6);
     track("chunk", { id: chunk.id, tier: tier });
-    return built.length + NP.chunkGap(tier, rnd);
+    const gap = entry ? entry.gap : NP.chunkGap(tier, rnd);
+    const sp = NP.nextSpacing(built.length, gap, speed);
+    nextMinX = place.x + sp.min;
+    nextWantX = place.x + sp.want;
   }
   // A ceiling overlapping [x0, x1] (screen px)? Gems and power-ups avoid it.
   function ceilingOver(x0, x1) {
@@ -1526,7 +1745,7 @@
 
     // Player physics
     const wasGround = player.onGround;
-    if (NP.stepPlayer(player, dt, groundY, obstacles) === "fell") {
+    if (NP.stepPlayer(player, dt, groundY, testGhost ? [] : obstacles) === "fell") {
       if (shieldTime > 0 && !tutorial) {
         // The shield bounces you out of a pit once (and breaks the gem chain).
         shieldTime = 0;
@@ -1557,9 +1776,12 @@
     // Spawn obstacles
     // Timers run on world time, so slow-mo stretches the pattern spacing too.
     const worldDt = dt * (slowTime > 0 ? SLOWMO_FACTOR : 1);
-    spawnTimer -= worldDt;
+    // Step C: the spawn markers scroll with the world, like the obstacles.
+    nextWantX -= worldSpeed * dt;
+    nextMinX -= worldSpeed * dt;
+    beatClock.tick(dt, () => runTempo(speed));
     if (!tutorial) breatherIn -= dt;
-    if (spawnTimer <= 0) spawnTimer = spawnChunk();
+    if (nextWantX - 0.5 * beatClock.len() * worldSpeed <= W + SPAWN_PAD) spawnChunk(worldSpeed, dt);
     // Spawn gems
     gemTimer -= dt;
     if (gemTimer <= 0) {
@@ -1596,7 +1818,13 @@
       const o = obstacles[i];
       o.x -= worldSpeed * dt;
       o.age = (o.age || 0) + worldDt;
+      if (o.chunkEnd && !o.passed && o.x + o.w < player.x) { // Step C: a whole pattern cleared
+        o.passed = true;
+        patternsCleared++;
+        if (daily) daily.passed.push(o.tier || 0);
+      }
       if (o.x + o.w < -10) { obstacles.splice(i, 1); continue; }
+      if (testGhost) continue; // tests only: watch real patterns go by without colliding
 
       // Forgiving hitboxes per type live in patterns.js (spikes/bar unchanged).
       const res = NP.interact(o, player, groundY);
@@ -2389,6 +2617,9 @@
 
     if (state === STATE.PLAYING) {
       if (paused) return; // frozen until resume re-arms the loop
+      // Step C: follow the audible beat while the music plays (only in the
+      // real loop: test step() and silent runs keep the mirrored clock).
+      if (beatClock && music.clock) beatClock.lock(music.clock());
       update(dt);
       render();
       rafId = requestAnimationFrame(loop);
@@ -2726,6 +2957,7 @@
     dailyCheckin();
     renderShop();
     renderProgress();
+    renderDailyMenu();
     drawStaticBackdrop();
     startIdle();
   }
@@ -2741,6 +2973,7 @@
     dailyCheckin();
     renderShop();
     renderProgress();
+    renderDailyMenu();
     drawStaticBackdrop();
     startIdle();
     // QR is non-essential chrome: build it when the main thread is idle so it
@@ -2759,7 +2992,22 @@
   if (/[?&]test=1/.test(location.search)) {
     window.NeonDashTest = {
       seed(n) { rng = NeonEngine.mulberry32(n >>> 0); },
-      start() { startGame(); },
+      start() { startGame("endless"); },
+      // Step C hooks.
+      startDaily() { startGame("daily"); },
+      setDate(iso) { dailyClockOverride = iso || null; renderDailyMenu(); },
+      daily() { return daily ? { date: daily.date, seed: daily.seed, index: daily.index, passed: daily.passed.slice(), ids: daily.course.ids(Math.max(1, daily.index)) } : null; },
+      dailyRecord(date) { return loadDaily(date || NeonEngine.utcDate(dailyNow())); },
+      dailyShareText() { return dailyShareText(); },
+      shareDaily() { return shareDaily(); },
+      beat() { return { bpm: beatClock.bpm, since: beatClock.since, len: beatClock.len(), beat: beatClock.beat, count: beatClock.count, placement: lastPlacement }; },
+      chunkStarts() { return obstacles.filter((o) => o.chunkStart).map((o) => ({ x: o.x, type: o.type })); },
+      retryReady() { return retryReady(); },
+      lastRetryMs() { return lastRetryMs; },
+      lastRetryInputMs() { return lastRetryInputMs; },
+      overAgeMs() { return state === STATE.OVER ? performance.now() - overAt : null; },
+      patternsCleared() { return patternsCleared; },
+      ghost(v) { testGhost = !!v; },
       jump() { jump(); },
       pause() { if (!paused) togglePause(); },
       back() { return handleBack(); },

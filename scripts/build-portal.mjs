@@ -11,6 +11,7 @@
  *  - remove the "Rate Neon Dash" Play link and the Share button, and blank the
  *    store/web URLs in game.js (portals disallow outgoing links)
  *  - remove the "Send feedback" mailto link and blank its address in game.js
+ *  - remove the Daily Dash "Copy result" share button (Step C)
  * Output: dist/<portal>/ (+ dist/<portal>.zip)
  */
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from "node:fs";
@@ -68,6 +69,8 @@ html = replaceOnce(html, /([ \t]*<script src="analytics\.js"><\/script>)/, cfg.s
 // 5. drop outgoing links: Play rate link + Share button (game.js null-checks both)
 html = replaceOnce(html, /[ \t]*<a id="rate-link"[^\n]*<\/a>\n/, "", "rate-link");
 html = replaceOnce(html, /[ \t]*<button id="share-btn"[^\n]*<\/button>\n/, "", "share-btn");
+// 5b. Step C: drop the Daily Dash "Copy result" share button (no share on portals)
+html = replaceOnce(html, /[ \t]*<button id="daily-share-btn"[^\n]*<\/button>\n/, "", "daily-share-btn");
 // 6. drop the "Send feedback" mailto link (portals disallow contact details / outgoing links)
 html = replaceOnce(html, /[ \t]*<a id="feedback-link"[^\n]*<\/a>\n/, "", "feedback-link");
 

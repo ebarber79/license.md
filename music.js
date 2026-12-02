@@ -66,6 +66,10 @@
 
   function midiToFreq(m) { return 440 * Math.pow(2, (m - 69) / 12); }
 
+  // Step C: the beat grid the course is placed on. One beat = one kick
+  // (a quarter note, 4 steps); tempo changes only at bar starts (4 beats).
+  function beatSeconds(bpm) { return 60 / bpm; }
+
   // ---------------- Browser player ----------------
   function create(opts) {
     opts = opts || {};
@@ -78,6 +82,7 @@
     var bpm = MENU_BPM, step = 0, bar = 0, nextTime = 0, timer = null;
     var LEVEL = opts.level || 0.22; // under the SFX (jump/gem peaks ≈ -14 to -18 dB)
     var LOOKAHEAD = 0.12, TICK_MS = 25;
+    var beats = [];             // Step C: recent scheduled beats { t, bpm } (audio-clock time)
 
     function current() { return { mode: mode, speed: speed, powered: powered }; }
     function active() { return on && !held && !forced && ctx && mode !== "paused" && !(global.document && global.document.hidden); }
@@ -165,6 +170,7 @@
         if (delay) delay.delayTime.setValueAtTime((60 / bpm) * 0.75, t);
       }
       var stepDur = 60 / bpm / 4;
+      if (step % 4 === 0) { beats.push({ t: t, bpm: bpm, b: step / 4 }); if (beats.length > 8) beats.shift(); }
       var layers = layersFor(current());
       for (var i = 0; i < layers.length; i++) {
         var evs = stepEvents(layers[i], step, bar);
@@ -201,6 +207,7 @@
       } else {
         fadeTo(0, 0.15);
         if (timer) { clearInterval(timer); timer = null; }
+        beats.length = 0;
       }
     }
 
@@ -226,6 +233,19 @@
       // Portal mute (CrazyGames muteAudio): separate from hold() so an ad
       // ending can't unmute, and from setOn() so the player's choice is kept.
       forceMute: function (v) { forced = !!v; refresh(); },
+      // Step C: where the audible beat is right now, so the game can lock its
+      // beat clock to the music. null when no music is playing (muted, held
+      // for an ad, paused, no audio): the game then keeps its own clock.
+      clock: function () {
+        if (!active() || !beats.length) return null;
+        var lat = ctx.outputLatency || ctx.baseLatency || 0;
+        var now = ctx.currentTime - lat, e = null;
+        for (var i = beats.length - 1; i >= 0; i--) if (beats[i].t <= now) { e = beats[i]; break; }
+        if (!e) return null;
+        var len = 60 / e.bpm, since = now - e.t;
+        if (since > len * 2) return null; // scheduler stalled (tab throttled)
+        return { bpm: e.bpm, since: since % len, beat: (e.b + Math.floor(since / len)) % 4 };
+      },
       getState: function () {
         var st = current();
         return { on: on, forcedMute: forced, mode: mode, bpm: tempoFor(st), layers: on ? layersFor(st) : [] };
@@ -239,6 +259,7 @@
     chordFor: chordFor,
     stepEvents: stepEvents,
     midiToFreq: midiToFreq,
+    beatSeconds: beatSeconds,
     create: create,
   };
   if (typeof module === "object" && module.exports) module.exports = NeonMusic;

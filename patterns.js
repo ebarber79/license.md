@@ -265,6 +265,146 @@
   // Breather cadence: every 20-30 s of play from tier 1 on.
   function nextBreatherIn(rng) { return 20 + rng() * 10; }
 
+  // ---- Step C: beat-synced placement ---------------------------------------
+  // Pattern starts land on the music's beat: the leading item of a chunk
+  // reaches the player's centre on a kick. Placement only ever pushes a chunk
+  // further out (never closer), so the gap after the previous chunk is never
+  // below MIN_GAP, the tightest gap the solver already proves clearable.
+  var MIN_GAP = Math.min.apply(null, GAP_BASE);
+
+  // World motion: speed v px/s now, growing at acc px/s^2 up to vmax.
+  function travelDistance(t, v, acc, vmax) {
+    if (!(acc > 1e-9) || t <= 0) return v * Math.max(0, t);
+    var cap = vmax == null ? Infinity : vmax;
+    var tc = cap > v ? (cap - v) / acc : 0;
+    if (t <= tc) return v * t + 0.5 * acc * t * t;
+    return v * tc + 0.5 * acc * tc * tc + Math.max(v, cap) * (t - tc);
+  }
+  // Seconds until something d px ahead reaches the player (inverse of travelDistance).
+  function arrivalTime(d, v, acc, vmax) {
+    if (d <= 0) return 0;
+    if (!(acc > 1e-9)) return d / v;
+    var cap = vmax == null ? Infinity : vmax;
+    var tc = cap > v ? (cap - v) / acc : 0;
+    var dc = v * tc + 0.5 * acc * tc * tc;
+    if (d <= dc) return (Math.sqrt(v * v + 2 * acc * d) - v) / acc;
+    return tc + (d - dc) / Math.max(v, cap);
+  }
+
+  // Smallest a >= a0 on a beat. beats: ascending beat times from now (s), or
+  // a regular grid { nextBeatIn + k * beatLen } when beats is not given.
+  function snapToBeat(a0, nextBeatIn, beatLen, beats) {
+    if (beats && beats.length) {
+      for (var i = 0; i < beats.length; i++) if (beats[i] >= a0 - 1e-9) return beats[i];
+      var last = beats[beats.length - 1], len = beats.length > 1 ? last - beats[beats.length - 2] : beatLen;
+      return last + Math.ceil((a0 - last) / len - 1e-9) * len;
+    }
+    var k = Math.ceil((a0 - nextBeatIn) / beatLen - 1e-9);
+    if (k < 0) k = 0;
+    return nextBeatIn + k * beatLen;
+  }
+
+  // The game's beat clock. Mirrors music.js: a beat is a quarter note and the
+  // tempo (tempoFor(speed)) is re-read only on bar starts (every 4th beat).
+  // lock() copies the audible clock from the music player when it's playing.
+  //   c = { bpm, since (s since the last beat), beat (index of that beat in its bar, 0-3) }
+  function createBeatClock(bpm) {
+    var c = { bpm: bpm, since: 0, beat: 0, count: 0 };
+    c.len = function () { return 60 / c.bpm; };
+    c.nextIn = function () { return Math.max(1e-6, c.len() - c.since); };
+    c.tick = function (dt, tempoNow) {
+      c.since += dt;
+      while (c.since >= c.len() - 1e-12) {
+        c.since -= c.len();
+        c.beat = (c.beat + 1) % 4;
+        c.count++;
+        if (c.beat === 0 && tempoNow) c.bpm = tempoNow();
+      }
+    };
+    c.lock = function (m) {
+      if (!m) return false;
+      c.bpm = m.bpm; c.since = Math.max(0, m.since);
+      if (m.beat != null) c.beat = m.beat;
+      return true;
+    };
+    // Upcoming beat times (s from now) up to horizon, projecting the tempo of
+    // future bars from the speed ramp: tempoAt(t) = tempo the bar starting at t uses.
+    c.ahead = function (horizon, tempoAt) {
+      var out = [], bpmA = c.bpm, t = c.len() - c.since, b = c.beat;
+      while (t <= horizon && out.length < 512) {
+        b = (b + 1) % 4;
+        if (b === 0 && tempoAt) bpmA = tempoAt(t);
+        out.push(t);
+        t += 60 / bpmA;
+      }
+      return out;
+    };
+    return c;
+  }
+
+  // o = { minX, playerX, v, acc, vmax, beats | (nextBeatIn, beatLen) } -> { x, arrival }
+  // x >= minX always; the chunk at x reaches playerX after `arrival` s, on a beat.
+  function beatPlace(o) {
+    var a0 = arrivalTime(o.minX - o.playerX, o.v, o.acc, o.vmax);
+    var a = snapToBeat(a0, o.nextBeatIn, o.beatLen, o.beats);
+    var x = o.playerX + travelDistance(a, o.v, o.acc, o.vmax);
+    return { x: Math.max(o.minX, x), arrival: a, earliest: a0 };
+  }
+
+  // Where the next chunk may start, in px from the start of the chunk just
+  // placed (length = chunkLength in s at speed v, gap in s):
+  //   min  = end + MIN_GAP (hard floor), want = end + gap (the usual pacing).
+  // The game spawns once want - half a beat reaches the right edge, then
+  // beatPlace() snaps up from max(edge, min): on average the old pacing.
+  function nextSpacing(length, gap, v) {
+    return { min: (length + MIN_GAP) * v, want: (length + Math.max(MIN_GAP, gap)) * v };
+  }
+
+  // ---- Step C: Daily Dash course --------------------------------------------
+  // The course for a date is the sequence of chunks (and their gaps) drawn
+  // from a PRNG seeded with NeonEngine.dailySeed(date). Tiers follow a fixed
+  // nominal timeline (start speed + ramp), not the live score, so every
+  // player meets the same chunk at the same index whatever their frame rate.
+  function prng(seed) { // mulberry32, same as NeonEngine.mulberry32
+    var a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  var NOMINAL = { START_SPEED: 420, MAX_SPEED: 1100, RAMP: 16, FIRST: 0.8 };
+  function dailyCourse(seed) {
+    var rng = prng(seed), list = [];
+    var t = NOMINAL.FIRST, dist = NOMINAL.START_SPEED * NOMINAL.FIRST, v = NOMINAL.START_SPEED;
+    var lastId = null, breatherIn = nextBreatherIn(rng);
+    function grow(n) {
+      while (list.length < n) {
+        var tier = tierForScore(Math.floor(dist / 8)), chunk;
+        if (tier >= 1 && breatherIn <= 0) { chunk = BREATHER; breatherIn = nextBreatherIn(rng); }
+        else { chunk = pickChunk(tier, rng, lastId); lastId = chunk.id; }
+        var gap = chunkGap(tier, rng);
+        list.push({ index: list.length, id: chunk.id, tier: tier, gap: gap, breather: !!chunk.breather });
+        var dur = chunkLength(chunk, v) + gap;
+        dist += travelDistance(dur, v, NOMINAL.RAMP, NOMINAL.MAX_SPEED);
+        t += dur; breatherIn -= dur;
+        v = Math.min(NOMINAL.MAX_SPEED, NOMINAL.START_SPEED + NOMINAL.RAMP * t);
+      }
+    }
+    return {
+      seed: seed >>> 0,
+      at: function (i) { grow(i + 1); return list[i]; },
+      chunk: function (i) { var e = this.at(i); return e.breather ? BREATHER : chunkById(e.id); },
+      ids: function (n) { grow(n); return list.slice(0, n).map(function (e) { return e.id; }); },
+    };
+  }
+  function chunkById(id) {
+    if (id === BREATHER.id) return BREATHER;
+    for (var i = 0; i < CHUNKS.length; i++) if (CHUNKS[i].id === id) return CHUNKS[i];
+    return null;
+  }
+
   var NeonPatterns = {
     GRAVITY: GRAVITY, JUMP_VELOCITY: JUMP_VELOCITY, AIR_JUMP_SCALE: AIR_JUMP_SCALE,
     PAD_VELOCITY: PAD_VELOCITY, COYOTE_SECS: COYOTE_SECS,
@@ -274,6 +414,9 @@
     sawCenterY: sawCenterY, pillarHeight: pillarHeight,
     tierForScore: tierForScore, chunkLength: chunkLength, chunkGap: chunkGap,
     buildChunk: buildChunk, pickChunk: pickChunk, nextBreatherIn: nextBreatherIn,
+    MIN_GAP: MIN_GAP, arrivalTime: arrivalTime, travelDistance: travelDistance,
+    snapToBeat: snapToBeat, beatPlace: beatPlace, createBeatClock: createBeatClock, nextSpacing: nextSpacing,
+    dailyCourse: dailyCourse, chunkById: chunkById,
   };
 
   if (typeof module === "object" && module.exports) module.exports = NeonPatterns;

@@ -36,6 +36,9 @@ for (const portal of Object.keys(ALLOWED)) {
     assert.ok(!html.includes('id="rate-link"'), "rate link present");
     assert.ok(!html.includes('id="share-btn"'), "share button present");
     assert.ok(!html.includes('id="feedback-link"'), "feedback link present");
+    // Step C: Daily Dash ships, but its "Copy result" share button doesn't.
+    assert.ok(!html.includes('id="daily-share-btn"'), "Daily share button present");
+    assert.ok(html.includes('id="daily-btn"') && html.includes('id="daily-card"'), "Daily Dash missing from portal build");
     assert.ok(!html.includes("qr-cap") && !html.includes('id="qr'), "QR block not fully removed");
     // structure must match the canonical page: same <div> balance as the source
     const src = readFileSync(join(ROOT, "index.html"), "utf8");

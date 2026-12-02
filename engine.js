@@ -93,7 +93,29 @@
     };
   }
 
+  // ---- Step C: Daily Dash seed ----------------------------------------------
+  // Every player gets the same course on the same UTC date, whatever their
+  // time zone. utcDate() reads only the UTC fields of the clock.
+  function utcDate(d) {
+    d = d || new Date();
+    var y = d.getUTCFullYear(), m = d.getUTCMonth() + 1, day = d.getUTCDate();
+    return y + "-" + (m < 10 ? "0" : "") + m + "-" + (day < 10 ? "0" : "") + day;
+  }
+  // FNV-1a over "neondash-daily:" + YYYY-MM-DD, then a murmur3 finaliser so
+  // neighbouring dates give unrelated seeds. Returns a uint32 (never 0).
+  function dailySeed(dateStr) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr))) throw new Error("dailySeed: expected YYYY-MM-DD, got " + dateStr);
+    var s = "neondash-daily:" + dateStr, h = 2166136261;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+    return (h >>> 0) || 1;
+  }
+
   var NeonEngine = {
+    utcDate: utcDate,
+    dailySeed: dailySeed,
     mulberry32: mulberry32,
     hits: hits,
     scoreFromDistance: scoreFromDistance,
