@@ -755,6 +755,7 @@ html[data-portal="crazygames"] .boost-ad {
   #start-screen.menu-screen { padding-top: max(12px, env(safe-area-inset-top)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   .menu-tabs { margin-top: 8px; }
   .tab-btn { height: 50px; width: 76px; }
+  #get-app-link { display: none; } /* no room beside the menu toast; portrait shows it */
   .tab-sheet { max-height: 92%; }
 }
 
