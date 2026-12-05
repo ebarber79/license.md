@@ -67,6 +67,8 @@ html = replaceOnce(html, /([ \t]*<script src="analytics\.js"><\/script>)/, cfg.s
 
 // 5. drop outgoing links: Play rate link + Share button (game.js null-checks both)
 html = replaceOnce(html, /[ \t]*<a id="rate-link"[^\n]*<\/a>\n/, "", "rate-link");
+html = replaceOnce(html, /[ \t]*<a id="get-app-link"[^\n]*<\/a>\n/, "", "get-app-link");
+html = replaceOnce(html, /[ \t]*<!-- share-meta:start[\s\S]*?<!-- share-meta:end -->\n/, "", "share-meta");
 html = replaceOnce(html, /[ \t]*<button id="share-btn"[^\n]*<\/button>\n/, "", "share-btn");
 // 6. drop the "Send feedback" mailto link (portals disallow contact details / outgoing links)
 html = replaceOnce(html, /[ \t]*<a id="feedback-link"[^\n]*<\/a>\n/, "", "feedback-link");

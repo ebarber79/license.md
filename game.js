@@ -165,6 +165,12 @@
     rateLink.classList.toggle("hidden", !NATIVE);
     rateLink.addEventListener("click", (e) => { e.stopPropagation(); track("rate_tap"); });
   }
+  // Web players on Android: offer the Play Store app (tagged so installs show as "web").
+  const getAppLink = document.getElementById("get-app-link");
+  if (getAppLink) {
+    getAppLink.classList.toggle("hidden", NATIVE || !/Android/i.test(navigator.userAgent));
+    getAppLink.addEventListener("click", (e) => { e.stopPropagation(); track("get_app_tap"); });
+  }
   if (shareBtn) shareBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     shareGame();
