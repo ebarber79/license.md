@@ -641,6 +641,7 @@
     powerupsUsedRun = 0;
     spawnTimer = 0.8;
     lastChunkId = null;
+    firstChunkPending = true; // N-005: first hazard of the run is one spike
     breatherIn = NP.nextBreatherIn(rnd);
     gemTimer = 1.4;
     powerTimer = 7 + rnd() * 4;
@@ -1176,10 +1177,19 @@
   // difficulty tier, with a hazard-free breather every 20-30 s from tier 1.
   let lastChunkId = null;
   let breatherIn = 25;
+  // N-005: the first chunk of every run is exactly one spike; the guided
+  // tutorial run keeps its own sequence. Everything after is the normal mix.
+  let firstChunkPending = true;
+  const FIRST_CHUNK = NP.CHUNKS.find((c) => c.id === "spike1");
   function spawnChunk() {
     const tier = NP.tierForScore(score);
     let chunk;
-    if (tier >= 1 && breatherIn <= 0) {
+    const first = firstChunkPending;
+    firstChunkPending = false;
+    if (first && !tutorialRun && FIRST_CHUNK) {
+      chunk = FIRST_CHUNK;
+      lastChunkId = chunk.id;
+    } else if (tier >= 1 && breatherIn <= 0) {
       chunk = NP.BREATHER;
       breatherIn = NP.nextBreatherIn(rnd);
     } else {
@@ -2800,6 +2810,7 @@
         return built.obstacles.length;
       },
       chunkIds() { return NP.CHUNKS.map((c) => c.id); },
+      lastChunkId() { return lastChunkId; },
       obstacleTypes() { return obstacles.map((o) => o.type); },
       setScore(n) { distance = n * 8; score = n; },
       spawnSpikeAhead() {
