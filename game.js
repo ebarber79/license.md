@@ -293,9 +293,15 @@
   const JUMP_VELOCITY = -1100; // px/s
   const PLAYER_X_RATIO = 0.22; // player horizontal position
   const PLAYER_SIZE = 46;
-  const START_SPEED = 420;     // px/s
+  // ND-042: gentle opening (Playtesta feedback, Dec 2026). Start at 340 and
+  // gain 24 px/s per second until 580, which meets the old curve (420 + 16/s)
+  // at t = 10 s; unchanged after that.
+  const START_SPEED = 340;     // px/s (was 420)
   const MAX_SPEED = 1100;
   const SPEED_RAMP = 16;       // px/s gained per second
+  const EASE_RAMP = 24;        // px/s per second during the opening
+  const EASE_UNTIL_SPEED = 580;
+  const SPACING_REF_SPEED = 420; // obstacle spacing curve keeps its old anchor
   const SHIELD_DURATION = 7;   // seconds of protection per shield pickup
   const MAGNET_DURATION = 6;   // seconds gems are pulled toward the player
   const SLOWMO_DURATION = 5;   // seconds of slow-motion
@@ -1299,7 +1305,7 @@
   function update(dt) {
     if (tutorial && tutorialTick(dt)) return; // ND-037: frozen on a tutorial prompt
     // Difficulty ramp (held at the start speed during the tutorial)
-    if (!tutorial) speed = Math.min(MAX_SPEED, speed + SPEED_RAMP * dt);
+    if (!tutorial) speed = Math.min(MAX_SPEED, speed + (speed < EASE_UNTIL_SPEED ? EASE_RAMP : SPEED_RAMP) * dt);
     // Slow-mo scales how fast the world moves toward the player.
     const worldSpeed = speed * (slowTime > 0 ? SLOWMO_FACTOR : 1);
     distance += worldSpeed * dt;
@@ -1328,7 +1334,7 @@
     if (spawnTimer <= 0) {
       spawnObstacle();
       // Spacing shrinks as speed rises, but never unfair.
-      const base = Math.max(0.5, 1.4 - (speed - START_SPEED) / 700);
+      const base = Math.max(0.5, Math.min(1.4, 1.4 - (speed - SPACING_REF_SPEED) / 700));
       spawnTimer = base + rnd() * 0.45;
     }
     // Spawn gems
