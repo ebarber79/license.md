@@ -13,7 +13,7 @@ const LAYOUTS = [
   { name: "phone", W: 390, H: 844 },
 ];
 const PLAYER_SIZE = 46;
-const START_SPEED = 420;
+const START_SPEED = 340; // ND-042 (was 420)
 const MAX_SPEED = 1100;
 const DT = 1 / 60;
 
@@ -66,7 +66,7 @@ function build(chunks, speed, W, groundY, gap) {
   return out;
 }
 
-const SPEEDS = [START_SPEED, 760, MAX_SPEED];
+const SPEEDS = [START_SPEED, 420, 760, MAX_SPEED];
 
 test("every chunk is clearable at slow, mid and max speed, normal and slow-mo, desktop and phone", () => {
   const fails = [];
