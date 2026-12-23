@@ -26,7 +26,7 @@
   }
 
   // Bump with every release (matches android versionCode / versionName).
-  var APP_BUILD = "12 (1.11)";
+  var APP_BUILD = "13 (1.12)";
   var DEFAULT_ENDPOINT = "https://neondash-events.onboardingaudit.workers.dev/nd/e";
 
   function isNative() {
