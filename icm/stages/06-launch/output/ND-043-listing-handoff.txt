@@ -1,0 +1,39 @@
+CLAUDE DESKTOP: NEON DASH STORE LISTING, 2 TEXT EDITS (Dec 24, 2026)
+Paste everything below the line into Claude Desktop.
+------------------------------------------------------------------
+Use the Chrome profile signed in as outkast51@gmail.com (Play developer
+"Jennifer_ai"). We are changing two text fields on the Neon Dash store
+listing. Nothing else.
+
+1. Open https://play.google.com/console and pick "Neon Dash: Endless Runner"
+   (package io.github.ebarber79.neondash).
+2. Left menu: Grow users > Store presence > Store listings > Main store
+   listing (default, en-US).
+3. Before editing, copy the CURRENT "Short description" and the CURRENT first
+   paragraph of "Full description" word for word into your report.
+4. Short description: replace the whole field with exactly (80 characters):
+Offline one-tap endless runner: triple-jump neon spikes, grab gems, unlock skins
+5. Full description: change ONLY these two pieces; leave every other line,
+   blank line and bullet exactly as it is.
+   a) Replace the first paragraph (it starts "Neon Dash is a one-tap endless
+      runner for quick arcade runs." and ends "...while the world speeds up
+      around you.") with exactly:
+Neon Dash is a one-tap endless runner you can play offline, no Wi-Fi needed. Tap to jump, tap again in mid-air to double-jump, and once more to triple-jump. Hop over spikes, slip past neon bars and grab gems while the world speeds up around you. Runs start gentle and build up speed, so the first seconds are easy to learn.
+   b) Replace the bullet line
+• Plays offline, no account needed
+      with exactly:
+• Offline game: no Wi-Fi, no account, no sign-up
+6. Do NOT change the app name, graphics, screenshots, video, category, tags,
+   contact details or any other language/listing. Do NOT start a store
+   listing experiment.
+7. STOP before clicking "Save" (and before any "Send for review" on
+   Publishing overview). Show me the character counters for both fields and
+   any warning text word for word. I will say "save it".
+8. After I say save it: Save, then on Publishing overview confirm the listing
+   change is the only change waiting, Send for review, and confirm managed
+   publishing is OFF.
+
+Report back: the old texts from step 3, the counters, any warnings word for
+word, and after saving the Publishing overview status text and the time.
+Rules: no passwords or codes from you (STOP and ask me); change only what's
+listed; stop and tell me if anything looks different from these steps.

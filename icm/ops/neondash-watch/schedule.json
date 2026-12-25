@@ -79,5 +79,20 @@
   "id": "jan29-trader-final",
   "at": "2027-01-29T09:00",
   "text": "FINAL WARNING if not done yet: Play trader status deadline is Feb 1. Ignore if you already declared it."
+ },
+ {
+  "id": "dec12-followups",
+  "at": "2026-12-12T09:00",
+  "text": "Press follow-ups due today: JEV Queue Q-018 (Indie Games Plus) and Q-019 (Indie Game Buzz), owner-approved + JEV hash-locked, B1 = Claude.\nTell Claude Code: \"send the Neon Dash follow-ups\" (Claude re-checks both contact pages, adds final rows, waits for JEV PASS - cleared, sends via the VPS plain-text sender)."
+ },
+ {
+  "id": "dec14-batch2",
+  "at": "2026-12-14T09:00",
+  "text": "Neon Dash email batch 2 due today: JEV Queue Q-021..Q-025 (Droid Gamers, Gamedev.js Weekly, Indie Hive, Pocket Gamer, Indie Game Picks), owner approved 2026-12-11 (Handoffs N-018).\nTell Claude Code: \"send Neon Dash batch 2\" (Claude checks N25-N29 + JEV, re-checks the 5 contact pages, adds final rows, sends via the VPS plain-text sender on PASS - cleared)."
+ },
+ {
+  "id": "jan14-nd043-aso",
+  "at": "2027-01-14T09:00",
+  "text": "Revisit Neon Dash Play listing tweaks (ND-043, shelved Dec 25): short + full description add \"offline / no Wi-Fi\"; title change held.\nReview: icm/stages/06-launch/output/ND-043-aso-review.md. Handoff kept at icm/stages/06-launch/output/ND-043-listing-handoff.txt.\nTell Claude Code: \"resume ND-043\" (re-check search ranks first, then hand off)."
  }
 ]
